@@ -31,3 +31,9 @@ curl http://localhost:8787/health
 
 ## Limite do MVP
 O login comum e 2FA por código estão implementados. Se o Instagram exigir captcha/checkpoint visual, o Runner retorna `checkpoint`; o próximo incremento deve oferecer uma sessão de navegador remoto para o usuário resolver pelo celular.
+
+## DirectSpeed Mobile com Muse
+
+O módulo reaproveita o Runner e o SQLite. A fila Muse é acessada pelo Base44 e pelo conector HTTPS, com aprovação individual. As operações Muse independem do executor Playwright.
+
+Rode `npm run check` e `npm test` após instalar as dependências. Consulte o [guia do conector](docs/muse/MUSE-CONECTOR.md), a [especificação OpenAPI](docs/muse/openapi.yaml) e a [configuração Railway e Base44](docs/muse/RAILWAY-BASE44.md).

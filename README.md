@@ -27,7 +27,7 @@ Um serviço de backend que roda na nuvem: mantém uma sessão Chromium persisten
 - **WebSocket** (ws) para status em tempo real
 - **Zod** para validação
 - **Docker** para deploy
-- Integração com **Base44 SDK** (interface mobile)
+- Integração com a **API Base44** (sessão da interface mobile)
 
 ## Como rodar
 
@@ -52,3 +52,7 @@ Teste rápido: `curl http://localhost:8787/health`
 ## Status
 
 MVP. Login comum e 2FA por código funcionam. Checkpoints/captcha visual do Instagram retornam `checkpoint` — o próximo passo é oferecer um navegador remoto para o usuário resolver pelo celular.
+
+## DirectSpeed Mobile com Muse
+
+A aba Muse registra abordagens individuais solicitadas ou autorizadas e permite que um conector consulte a fila pelo Runner. Consulte o [guia do conector](DirectSpeed-Runner-MVP/docs/muse/MUSE-CONECTOR.md), a [homologação no Railway e Base44](DirectSpeed-Runner-MVP/docs/muse/RAILWAY-BASE44.md) e o [relatório da alteração](DirectSpeed-Runner-MVP/docs/muse/RELATORIO.md).

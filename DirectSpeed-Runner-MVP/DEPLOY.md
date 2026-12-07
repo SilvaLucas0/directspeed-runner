@@ -40,3 +40,7 @@ Depois coloque Nginx/Caddy/Traefik na frente para HTTPS e use um domínio como `
 - limitar origens ao domínio do DirectSpeed;
 - adicionar rate limiting e auditoria antes de abrir para público;
 - para escala, isolar sessões Chromium e impor limite de contas por worker.
+
+## Homologação do módulo Muse
+
+Para configurar a branch de homologação, o volume SQLite, a aba Muse e o conector, siga o [guia Railway e Base44](docs/muse/RAILWAY-BASE44.md).

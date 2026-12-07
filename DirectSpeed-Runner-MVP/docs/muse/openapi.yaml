@@ -1,0 +1,327 @@
+openapi: 3.0.3
+info:
+  title: DirectSpeed Mobile — conector Muse
+  version: 1.0.0
+  description: |
+    API privada de homologação para prospecção solicitada ou consentida.
+    O app autentica o operador e controla a aprovação individual. O conector
+    consulta a fila, reserva uma tarefa e registra o resultado observado.
+servers:
+  - url: https://runner-homologacao.example.com
+    description: Substitua pela URL HTTPS do Runner de homologação.
+security:
+  - MuseApiKey: []
+paths:
+  /v1/health:
+    get:
+      operationId: getConnectorHealth
+      summary: Consultar a disponibilidade da API
+      description: Verifica o Runner e a configuração do módulo Muse.
+      security: []
+      responses:
+        '200':
+          description: Estado do módulo.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, connector_enabled, version]
+                properties:
+                  ok: { type: boolean }
+                  connector_enabled: { type: boolean }
+                  version: { type: string }
+  /v1/leads:
+    get:
+      operationId: listLeads
+      summary: Listar leads
+      description: Requer o escopo `read`.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Página de leads da conta.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Lead' }
+        default: { $ref: '#/components/responses/ApiError' }
+    post:
+      operationId: registerLead
+      summary: Cadastrar um lead
+      description: Requer `leads:write`. Cadastros repetidos retornam o lead existente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username]
+              properties:
+                username:
+                  type: string
+                  pattern: '^@?[A-Za-z0-9._]{1,30}$'
+                  example: ds_lead_teste_001
+      responses:
+        '200':
+          description: Lead cadastrado ou localizado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lead, created]
+                properties:
+                  lead: { $ref: '#/components/schemas/Lead' }
+                  created: { type: boolean }
+        default: { $ref: '#/components/responses/ApiError' }
+  /v1/leads/by-username/{username}:
+    parameters:
+      - name: username
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^@?[A-Za-z0-9._]{1,30}$'
+          example: ds_lead_teste_001
+    get:
+      operationId: lookupLead
+      summary: Consultar lead pelo nome de usuário
+      description: Requer o escopo `read`.
+      responses:
+        '200':
+          description: Lead da conta.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        default: { $ref: '#/components/responses/ApiError' }
+  /v1/tasks/next:
+    get:
+      operationId: getNextApprovedTask
+      summary: Consultar próxima tarefa disponível
+      description: Requer `read`. A leitura não reserva a tarefa.
+      responses:
+        '200':
+          description: Próxima tarefa aprovada disponível ou `null`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [task]
+                properties:
+                  task: { $ref: '#/components/schemas/NullableTask' }
+              example: { task: null }
+        default: { $ref: '#/components/responses/ApiError' }
+  /v1/tasks/sent:
+    get:
+      operationId: listConfirmedSentTasks
+      summary: Listar abordagens com envio confirmado
+      description: Requer `read`. Use a lista para vincular respostas recebidas às tarefas enviadas.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Página de abordagens com envio confirmado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/SentTask' }
+        default: { $ref: '#/components/responses/ApiError' }
+  /v1/tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      operationId: getTaskStatus
+      summary: Consultar o estado de uma tarefa
+      description: Requer `read`. Quando a tarefa está vinculada a uma reserva, use a mesma chave que fez a reserva.
+      responses:
+        '200': { $ref: '#/components/responses/Task' }
+        default: { $ref: '#/components/responses/ApiError' }
+  /v1/tasks/{id}/claim:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      operationId: claimApprovedTask
+      summary: Reservar uma tarefa aprovada
+      description: |
+        Requer `tasks:execute`. A aprovação individual vigente autoriza uma reserva única.
+        Só execute o envio após o sucesso da reserva na execução atual e as confirmações
+        da plataforma. Um conflito ou resposta perdida exige consulta do estado e revisão.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+            example: {}
+      responses:
+        '200': { $ref: '#/components/responses/Task' }
+        default: { $ref: '#/components/responses/ApiError' }
+  /v1/tasks/{id}/result:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      operationId: registerTaskResult
+      summary: Registrar resultado observado
+      description: Usa `tasks:execute` e a mesma chave da reserva. É idempotente quando o registro é repetido sem alterações.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status, evidence]
+              properties:
+                status: { type: string, enum: [sent, not_sent, uncertain] }
+                evidence: { type: string, minLength: 1, maxLength: 1000 }
+                external_id: { type: string, minLength: 1, maxLength: 300, nullable: true }
+            example:
+              status: sent
+              evidence: A mensagem aprovada apareceu na conversa da conta remetente.
+              external_id: ig-msg-out-001
+      responses:
+        '200': { $ref: '#/components/responses/Task' }
+        default: { $ref: '#/components/responses/ApiError' }
+  /v1/replies:
+    post:
+      operationId: registerReceivedReply
+      summary: Sincronizar uma resposta recebida
+      description: |
+        Requer `replies:write`. Use somente respostas recebidas na conversa correta
+        após uma tarefa enviada. Registros duplicados retornam a resposta existente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [task_id, message, received_at]
+              properties:
+                task_id: { type: string, format: uuid }
+                external_id: { type: string, minLength: 1, maxLength: 300, nullable: true }
+                message: { type: string, minLength: 1, maxLength: 3000 }
+                received_at: { type: string, format: date-time }
+            example:
+              task_id: b66e1283-65f9-4874-a2cb-1506cd8a75fa
+              external_id: ig-msg-in-001
+              message: Obrigada! Pode enviar a proposta por aqui.
+              received_at: '2026-12-07T17:05:00.000Z'
+      responses:
+        '200':
+          description: Resposta sincronizada ou localizada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reply, created]
+                properties:
+                  reply: { $ref: '#/components/schemas/Reply' }
+                  created: { type: boolean }
+        default: { $ref: '#/components/responses/ApiError' }
+components:
+  securitySchemes:
+    MuseApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Credencial revogável do conector armazenada no cofre do Muse.
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, maximum: 9007199254740991, default: 0 }
+    TaskId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    ApiError:
+      description: Erro de validação, autorização, estado, limite ou disponibilidade. Consulte o código HTTP.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Task:
+      description: Estado atual da tarefa.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Task' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Lead:
+      type: object
+      required: [id, username, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        username: { $ref: '#/components/schemas/Username' }
+        created_at: { type: string, format: date-time }
+    Username:
+      type: string
+      pattern: '^[a-z0-9._]{1,30}$'
+    NullableTask:
+      oneOf:
+        - $ref: '#/components/schemas/Task'
+        - type: object
+          nullable: true
+          enum: [null]
+    Task:
+      type: object
+      required: [id, lead_id, username, account, message, consent_evidence, status, created_at, approved_at, expires_at, claimed_at, completed_at, evidence, external_id]
+      properties:
+        id: { type: string, format: uuid }
+        lead_id: { type: string, format: uuid }
+        username: { $ref: '#/components/schemas/Username' }
+        account: { $ref: '#/components/schemas/Username' }
+        message: { type: string, minLength: 1, maxLength: 1500 }
+        consent_evidence: { type: string, maxLength: 500, nullable: true }
+        status: { type: string, enum: [draft, approved, in_progress, sent, not_sent, uncertain, expired, cancelled] }
+        created_at: { type: string, format: date-time }
+        approved_at: { type: string, format: date-time, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+        claimed_at: { type: string, format: date-time, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+        evidence: { type: string, nullable: true }
+        external_id: { type: string, nullable: true }
+    SentTask:
+      type: object
+      required: [id, username, account, completed_at, external_id]
+      properties:
+        id: { type: string, format: uuid }
+        username: { $ref: '#/components/schemas/Username' }
+        account: { $ref: '#/components/schemas/Username' }
+        completed_at: { type: string, format: date-time }
+        external_id: { type: string, nullable: true }
+    Reply:
+      type: object
+      required: [id, task_id, username, account, external_id, message, received_at, synced_at]
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        username: { $ref: '#/components/schemas/Username' }
+        account: { $ref: '#/components/schemas/Username' }
+        external_id: { type: string, nullable: true }
+        message: { type: string, minLength: 1, maxLength: 3000 }
+        received_at: { type: string, format: date-time }
+        synced_at: { type: string, format: date-time }

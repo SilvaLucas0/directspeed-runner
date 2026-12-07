@@ -5,7 +5,9 @@ import Database from 'better-sqlite3';
 const dataDir = process.env.DATA_DIR || './data';
 fs.mkdirSync(dataDir, { recursive: true });
 const db = new Database(path.join(dataDir, 'directspeed.sqlite'));
+export { db as runnerDb };
 db.pragma('journal_mode = WAL');
+db.pragma('busy_timeout = 5000');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -136,8 +138,37 @@ export function listLeads(userId, {status,limit=100,offset=0}={}) {
   return db.prepare('SELECT * FROM leads WHERE user_id=? ORDER BY id LIMIT ? OFFSET ?').all(userId,limit,offset);
 }
 export function clearPending(userId){ return db.prepare("DELETE FROM leads WHERE user_id=? AND status IN ('pending','error','skipped')").run(userId).changes; }
-export function resetQueue(userId){ db.prepare("UPDATE leads SET status='pending',template_used=NULL,error_message=NULL,processed_at=NULL,sent_at=NULL WHERE user_id=? AND username NOT IN (SELECT username FROM sent_history WHERE user_id=?)").run(userId,userId); }
-export function recoverProcessing(userId){ db.prepare("UPDATE leads SET status='pending' WHERE user_id=? AND status='processing'").run(userId); }
+export function resetQueue(userId) {
+  db.prepare(`UPDATE leads SET status='pending',template_used=NULL,error_message=NULL,processed_at=NULL,sent_at=NULL
+    WHERE user_id=? AND status NOT IN ('processing','uncertain') AND NOT EXISTS (
+      SELECT 1 FROM sent_history AS h WHERE h.user_id=leads.user_id AND h.username=leads.username COLLATE NOCASE
+    )`).run(userId);
+}
+
+export const legacyUncertainMessage = 'Resultado do envio legado desconhecido. Confira a conversa no Instagram.';
+
+export function recoverProcessing(userId, { preserveUncertain = false } = {}) {
+  if (preserveUncertain) {
+    db.prepare("UPDATE leads SET status='uncertain',error_message=? WHERE user_id=? AND status='processing'")
+      .run(legacyUncertainMessage, userId);
+    return;
+  }
+  db.prepare("UPDATE leads SET status='pending' WHERE user_id=? AND status='processing'").run(userId);
+}
+
+export function legacyContactUncertain(userId, username) {
+  return Boolean(db.prepare(`SELECT 1 FROM leads
+    WHERE user_id=? AND username=? COLLATE NOCASE AND status IN ('processing','uncertain') LIMIT 1`)
+    .get(userId, username));
+}
+
+const museTaskTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='muse_tasks'");
+
+export function hasUnresolvedMuseTask(userId) {
+  if (!museTaskTable.get()) return false;
+  return Boolean(db.prepare(`SELECT 1 FROM muse_tasks
+    WHERE owner=? AND status IN ('in_progress','uncertain') LIMIT 1`).get(userId));
+}
 
 export function nextLead(userId, order='sequential') {
   const row = order==='random'
@@ -150,8 +181,29 @@ export function markLead(userId,id,status,extra={}){
   db.prepare('UPDATE leads SET status=?,template_used=?,error_message=?,processed_at=?,sent_at=? WHERE user_id=? AND id=?')
     .run(status,extra.templateUsed||null,extra.errorMessage||null,new Date().toISOString(),status==='sent'?new Date().toISOString():null,userId,id);
 }
-export function wasSent(userId,username){ return !!db.prepare('SELECT 1 FROM sent_history WHERE user_id=? AND username=?').get(userId,username); }
-export function recordSent(userId,username){ const now=new Date().toISOString(); db.prepare('INSERT OR REPLACE INTO sent_history(user_id,username,sent_at) VALUES(?,?,?)').run(userId,username,now); const ms=Date.now(); db.prepare('INSERT INTO hour_sends(user_id,sent_at_ms) VALUES(?,?)').run(userId,ms); const key=new Date().toISOString().slice(0,10); db.prepare('INSERT INTO daily_count(user_id,date_key,count) VALUES(?,?,1) ON CONFLICT(user_id,date_key) DO UPDATE SET count=count+1').run(userId,key); }
+export function wasSent(userId, username) {
+  return Boolean(db.prepare('SELECT 1 FROM sent_history WHERE user_id=? AND username=? COLLATE NOCASE LIMIT 1')
+    .get(userId, username));
+}
+
+const recordSentTransaction = db.transaction((userId, username) => {
+  if (wasSent(userId, username)) return;
+  const sentAt = new Date();
+  db.prepare('INSERT INTO sent_history(user_id,username,sent_at) VALUES(?,?,?)')
+    .run(userId, username, sentAt.toISOString());
+  db.prepare('INSERT INTO hour_sends(user_id,sent_at_ms) VALUES(?,?)').run(userId, sentAt.getTime());
+  db.prepare(`INSERT INTO daily_count(user_id,date_key,count) VALUES(?,?,1)
+    ON CONFLICT(user_id,date_key) DO UPDATE SET count=count+1`).run(userId, sentAt.toISOString().slice(0, 10));
+});
+
+export function recordSent(userId, username) {
+  recordSentTransaction.immediate(userId, username);
+}
+
+export const markLeadSent = db.transaction((userId, lead, templateUsed) => {
+  markLead(userId, lead.id, 'sent', { templateUsed });
+  recordSent(userId, lead.username);
+}).immediate;
 export function dailyCount(userId){ const key=new Date().toISOString().slice(0,10); return Number(db.prepare('SELECT count FROM daily_count WHERE user_id=? AND date_key=?').get(userId,key)?.count||0); }
 export function hourCount(userId){ const cutoff=Date.now()-3600000; db.prepare('DELETE FROM hour_sends WHERE user_id=? AND sent_at_ms<?').run(userId,cutoff); return Number(db.prepare('SELECT COUNT(*) c FROM hour_sends WHERE user_id=?').get(userId)?.c||0); }
 
