@@ -3,12 +3,12 @@ info:
   title: DirectSpeed Mobile — conector Muse
   version: 1.0.0
   description: |
-    API privada de homologação para prospecção solicitada ou consentida.
-    O app autentica o operador e controla a aprovação individual. O conector
-    consulta a fila, reserva uma tarefa e registra o resultado observado.
+    API autenticada do conector Muse. Para homologar a conexão, comece com
+    uma chave de leitura. Depois, use outra chave com leads:write
+    para cadastrar um lead fictício. Use a chave de leitura para consultá-lo.
 servers:
-  - url: https://runner-homologacao.example.com
-    description: Substitua pela URL HTTPS do Runner de homologação.
+  - url: https://directspeed-runner-muse-homologacao-muse.up.railway.app
+    description: Railway, ambiente homologacao-muse.
 security:
   - MuseApiKey: []
 paths:
