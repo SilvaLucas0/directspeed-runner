@@ -3,9 +3,9 @@ info:
   title: DirectSpeed Mobile — conector Muse
   version: 1.0.0
   description: |
-    API autenticada do conector Muse. Para homologar a conexão, comece com
-    uma chave de leitura. Depois, use outra chave com leads:write
-    para cadastrar um lead fictício. Use a chave de leitura para consultá-lo.
+    API autenticada do conector Muse. Valide a conexão primeiro com uma chave
+    de leitura. Para o teste de cadastro e consulta, use uma credencial
+    separada com read e leads:write.
 servers:
   - url: https://directspeed-runner-muse-homologacao-muse.up.railway.app
     description: Railway, ambiente homologacao-muse.
@@ -34,7 +34,11 @@ paths:
     get:
       operationId: listLeads
       summary: Listar leads
-      description: Requer o escopo `read`.
+      description: |
+        Requer o escopo `read`. Cada resposta contém `items`.
+        Use `limit` para o tamanho da página e `offset` para o número de
+        registros a pular. Os leads aparecem do mais recente ao mais antigo,
+        com desempate pelo ID em ordem crescente.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
@@ -50,6 +54,7 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/Lead' }
+              example: { items: [] }
         default: { $ref: '#/components/responses/ApiError' }
     post:
       operationId: registerLead
@@ -243,10 +248,12 @@ components:
     Limit:
       name: limit
       in: query
+      description: Quantidade máxima de itens na página.
       schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
     Offset:
       name: offset
       in: query
+      description: Quantidade de itens a pular a partir do início da lista.
       schema: { type: integer, minimum: 0, maximum: 9007199254740991, default: 0 }
     TaskId:
       name: id

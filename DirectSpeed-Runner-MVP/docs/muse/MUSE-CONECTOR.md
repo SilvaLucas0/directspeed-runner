@@ -8,16 +8,16 @@ O contrato usa o cabeçalho `X-API-Key`. Confirme que a sua conta Muse aceita ch
 
 O Runner expõe as tarefas. O Muse as consulta por comando e, se a conta disponibilizar rotinas, por uma rotina configurada no próprio Muse. As confirmações da plataforma continuam aplicáveis em cada etapa. Para uso posterior com contatos reais, a política do Muse exige solicitação ou consentimento, mesmo quando o operador aprova a mensagem individualmente. [Política da plataforma Muse](https://platform.muse.ai/policies)
 
-## Emitir a primeira chave no Railway
+## Emitir a credencial de homologação no Railway
 
 Use o acesso SSH autorizado da sua conta Railway ao container do serviço `directspeed-runner-muse`. Confirme a identidade do servidor SSH conforme a documentação do Railway antes da primeira conexão. O script verifica se o serviço pertence a `homologacao-muse` e se usa `DATA_DIR=/data`. O emissor usa `MUSE_OWNER_ID` e `MUSE_INSTAGRAM_ACCOUNT` do container e grava apenas o hash SHA-256 da chave no SQLite desse ambiente. Confirme no Railway que o ID é o do operador que entra na prévia Base44. [Acesso SSH a um serviço Railway](https://docs.railway.com/cli/ssh)
 
-Execute em um terminal privado da estação autorizada. A saída do SSH vai direto para um arquivo com permissão `0600`. O arquivo temporário no container é removido ao final e o valor da chave fica fora do terminal e dos logs.
+Execute em um terminal privado da estação autorizada. Esta emissão usa somente os escopos `read` e `leads:write`, com uma credencial nova e independente da chave somente de leitura. A saída do SSH vai direto para um arquivo com permissão `0600`. O arquivo temporário no container é removido ao final e o valor da chave fica fora do terminal e dos logs.
 
 ```bash
 set +x
 umask 077
-MUSE_SCOPE=read
+MUSE_SCOPE='read,leads:write'
 MUSE_KEY_DIR=$(mktemp -d)
 MUSE_KEY_FILE="$MUSE_KEY_DIR/credencial.key"
 MUSE_SSH='directspeed-runner-muse-homologacao-muse.up.railway.app@ssh.railway.com'
@@ -50,6 +50,8 @@ else
 fi
 ```
 
+Se você usou o roteiro anterior em PowerShell, reutilize o bloco que já funcionou com a sua identidade SSH e a captura em arquivo privado. Troque `--scopes read --output` por `--scopes read,leads:write --output` na linha executada dentro do container e escolha um arquivo de saída novo. Preserve a chave original no perfil somente de leitura.
+
 Transfira o valor do arquivo local diretamente para o cofre em **Settings → Connectors** do Muse, se a interface da conta aceitar uma credencial para `X-API-Key`. Use um editor local sem histórico ou sincronização para essa transferência. Apague o arquivo e limpe a área de transferência quando terminar. Mantenha o segredo fora do prompt, da interface DirectSpeed, de commits e dos logs. O conector deve chamar o mesmo host HTTPS entre servidores, sem enviar `Origin` nem encaminhar a chave em redirecionamentos. [Credenciais e permissões no Muse](https://muse.ai/security-and-privacy)
 
 No DirectSpeed Mobile, **Muse → Conector** mostra identificador, escopos e último uso da chave, além de **Revogar chave**. A revogação invalida a chave na chamada seguinte. Como o hash fica no banco isolado, uma chave emitida em homologação só funciona ali enquanto o banco e as credenciais forem exclusivos desse ambiente.
@@ -73,7 +75,7 @@ A criação e a aprovação de abordagens são ações do operador autenticado n
 
 ## Primeira etapa de homologação, somente leitura
 
-Instale a credencial somente de leitura no Muse e execute o prompt de homologação. Confirme os dois resultados vindos do próprio conector antes de autorizar a próxima etapa. [Prompt de homologação](./PROMPT-MUSE.txt)
+O operador confirmou a etapa somente de leitura no Muse. Se precisar repeti-la, use o perfil separado com a chave `read` e execute somente as consultas abaixo. [Prompt de homologação](./PROMPT-MUSE.txt)
 
 | Consulta | Resultado esperado |
 | --- | --- |
@@ -96,7 +98,7 @@ curl -q --fail-with-body --silent --show-error "$RUNNER_URL/v1/health"
 
 ### Confirmar o bloqueio de escrita
 
-Depois das consultas, faça esta prova negativa no terminal, fora da sessão somente leitura do Muse. Use a chave `read` e espere `403`. O corpo vazio impede o cadastro mesmo se uma chave de escrita for usada por engano.
+Se precisar repetir a prova negativa, use a chave original `read` em um terminal, em uma execução distinta das consultas do Muse, e espere `403`. O corpo vazio impede o cadastro mesmo se a chave combinada for usada por engano.
 
 ```bash
 (
@@ -110,9 +112,9 @@ Depois das consultas, faça esta prova negativa no terminal, fora da sessão som
 )
 ```
 
-## Segunda etapa de homologação, lead fictício
+## Segunda etapa de homologação, cadastro e paginação
 
-Depois de validar a leitura e o retorno `403` da prova negativa, repita a emissão no mesmo container trocando apenas `MUSE_SCOPE` para `leads:write`. O script cria um novo diretório e uma chave independente. Instale a chave de cadastro no cofre do Muse. Use perfis separados no conector, se disponíveis. Se houver apenas um perfil, troque a credencial pelo cofre entre as chamadas de leitura e escrita.
+Instale a nova chave `read,leads:write` no cofre do Muse e use-a durante todo o roteiro abaixo. Mantenha o perfil somente de leitura separado, se a interface oferecer perfis. Essa credencial pode consultar e cadastrar leads. Os escopos `tasks:execute` e `replies:write` ficam fora dela.
 
 Peça ao Muse que cadastre somente `ds_lead_teste_001`. Esse identificador é um registro fictício do banco. Nenhuma consulta ao Instagram, abordagem ou envio faz parte do teste.
 
@@ -135,17 +137,20 @@ Content-Type: application/json
 }
 ```
 
-Confirme `200`, `lead.username` igual a `ds_lead_teste_001` e o `lead.id`. Se o registro já existir de outra rodada, o primeiro POST pode retornar `created:false`. Com a chave original de escopo `read`, consulte `GET /v1/leads/by-username/ds_lead_teste_001` e confirme o mesmo ID. Com a chave de cadastro, repita o POST com o mesmo JSON para conferir `200`, `created:false` e ID inalterado. Termine o teste nesse ponto.
+1. Confirme `200`, `lead.username` igual a `ds_lead_teste_001` e anote `lead.id` e `created`. O primeiro POST retorna `created:true` se inserir o lead e `created:false` se o mesmo registro já existir.
+2. Consulte `GET /v1/leads/by-username/ds_lead_teste_001`. O `200` deve retornar o lead diretamente no corpo, com o mesmo `id` e `username`.
+3. Repita o POST com o mesmo JSON. Espere `200`, `created:false` e `lead.id` inalterado.
+4. Consulte `GET /v1/leads?limit=1&offset=0` e `GET /v1/leads?limit=1&offset=1`. Cada resposta `200` traz `{"items":[...]}` com até um elemento. A paginação usa `limit` e `offset`, sem cursor. Se o ambiente estava vazio antes do cadastro, a primeira página traz o ID fictício e a segunda retorna `{"items":[]}`. Se houver registros anteriores nas duas páginas, confira que os IDs são diferentes entre elas. A ordenação é por data mais recente, com desempate por ID. Evite alterações concorrentes durante essa verificação.
 
-Uma leitura com a chave exclusiva `leads:write` deve retornar `403`.
+Encerre a execução no Muse após as consultas. Um segundo resultado não vazio exige mais de um lead no banco. A cobertura com múltiplos registros é feita no teste local, preservando um único lead fictício neste roteiro de homologação.
 
 ## Conferir o resultado no DirectSpeed Mobile
 
 1. Abra a prévia Base44 da branch `feat/muse-mobile-mvp` apontada para a homologação e entre com o operador configurado no Runner.
-2. Abra a rota `/muse` pela navegação **Muse**, selecione **Leads** e toque em **Atualizar**. Confira que `@ds_lead_teste_001` aparece uma única vez na lista. Compare a contagem com o estado anterior se o registro era novo.
-3. Em **Conector**, toque em **Atualizar** para conferir os escopos e o último uso das credenciais. Quando terminar a homologação, revogue as chaves temporárias que não serão mais usadas. Para conferir a revogação, uma leitura autenticada com a chave revogada deve retornar `401`.
+2. Abra a rota `/muse` pela navegação **Muse** e selecione **Leads**. Se estiver em outra página, volte à primeira com **Anterior** antes de tocar em **Atualizar**. Confira que `@ds_lead_teste_001` aparece uma única vez na lista. Se o lead já existia e houver outros registros, percorra a lista até encontrá-lo. Selecione o registro para verificar o perfil nos detalhes e compare a contagem com o estado anterior se ele era novo. A comparação de IDs é feita nas respostas da API.
+3. Em **Conector**, toque em **Atualizar** e confira que a nova chave tem exatamente `read` e `leads:write` e que houve uso registrado. Quando terminar a homologação, revogue as chaves temporárias que não serão mais usadas. Para conferir a revogação, uma leitura autenticada com a chave revogada deve retornar `401`.
 
-Até aqui o roteiro valida leitura, cadastro idempotente e visibilidade no app. As operações abaixo descrevem um teste separado com contas controladas e autorização específica.
+Até aqui o roteiro valida leitura, cadastro idempotente, paginação e visibilidade no app. As operações abaixo descrevem um teste separado com contas controladas e autorização específica.
 
 ## Aprovação, reserva e resultado
 
